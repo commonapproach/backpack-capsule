@@ -1,5 +1,9 @@
 # backpack-capsule
 
+```sh
+npm install backpack-capsule
+```
+
 Convert between [Digital Backpack](https://github.com/Digital-Public-Goods-Network/digital-backpack)
 `organization.md` files and [CIDS](https://github.com/commonapproach/CIDS)
 impact data capsules (Common Impact Data Standard, Basic Tier, JSON-LD), in
@@ -157,8 +161,9 @@ node examples/from-github.mjs
 ```
 
 Both functions are pure, with one small dependency (`yaml`) and no Node APIs,
-so they should also run in the browser (not tested yet). Validation is
-separate and Node-only for now:
+so they also run in the browser, for example loaded from a CDN such as
+`https://esm.sh/backpack-capsule`. Validation is separate and Node-only for
+now:
 
 ```js
 import { validateBasicTier, formatValidation } from "backpack-capsule/validate";

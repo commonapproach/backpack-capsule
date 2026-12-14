@@ -26,7 +26,7 @@ test("metrics become indicators and dated reports", () => {
   // "meals distributed" appears for two years: one Indicator, two reports.
   assert.equal(indicators.length, 2);
   assert.equal(reports.length, 3);
-  assert.deepEqual(report.counts, { indicators: 2, indicatorReports: 3, financialYears: 1 });
+  assert.deepEqual(report.counts, { indicators: 2, indicatorReports: 3, financialYears: 1, programs: 1, outcomes: 0 });
 
   const fy24 = reports.find((r) => r.hasName === "Riverside Food Bank - FY2024 - meals distributed");
   assert.equal(fy24.value.hasNumericalValue, "48000");
@@ -37,6 +37,88 @@ test("metrics become indicators and dated reports", () => {
   const meals = indicators.find((i) => i.hasName === "meals distributed");
   assert.equal(meals.unitDescription, "meals");
   assert.equal(meals.hasIndicatorReport.length, 2);
+});
+
+// The fixture's program, with outcomes filled in the way the public examples write them.
+const withOutcomes = fixture.replace(
+  "- **Outcomes tracked**: <!-- Org to complete -->",
+  "- **Outcomes tracked**: fewer skipped meals, lower household\n  food costs, and steadier pantry visits.",
+);
+
+test("programs become Programs linked from the organization", () => {
+  const { capsule, report } = convert(fixture);
+  const [org] = byType(capsule, "cids:Organization");
+  const [program] = byType(capsule, "cids:Program");
+  assert.equal(program["@id"], "https://rfb.example.org/Program/pantrynetwork");
+  assert.equal(program.hasName, "Pantry Network");
+  assert.equal(program.hasDescription, "Two walk-in pantry sites open five days a week.");
+  assert.deepEqual(org.hasProgram, [program["@id"]]);
+  // "Outcomes tracked" is a placeholder in the fixture, so no Outcome is made up.
+  assert.equal(byType(capsule, "cids:Outcome").length, 0);
+  assert.equal(program.hasOutcome, undefined);
+  assert.equal(org.hasOutcome, undefined);
+  assert.ok(report.mapped.some((m) => m.startsWith("Programs → 1 Program(s)")));
+  // Bullets with no place yet are named, not dropped silently.
+  assert.ok(report.notCarried.includes("Programs: Type, Population served (not converted yet)"));
+});
+
+test("outcomes tracked become Outcomes linked from their program", () => {
+  const { capsule, report } = convert(withOutcomes);
+  const [org] = byType(capsule, "cids:Organization");
+  const [program] = byType(capsule, "cids:Program");
+  const outcomes = byType(capsule, "cids:Outcome");
+  assert.deepEqual(
+    outcomes.map((o) => o.hasName),
+    ["fewer skipped meals", "lower household food costs", "steadier pantry visits"],
+  );
+  assert.deepEqual(program.hasOutcome, outcomes.map((o) => o["@id"]));
+  assert.deepEqual(org.hasOutcome, outcomes.map((o) => o["@id"]));
+  for (const o of outcomes) {
+    assert.equal(o.forOrganization, org["@id"]);
+    // The backpack gives a name only, so no description is invented.
+    assert.equal(o.hasDescription, undefined);
+  }
+  assert.deepEqual(report.counts, { indicators: 2, indicatorReports: 3, financialYears: 1, programs: 1, outcomes: 3 });
+  assert.ok(report.warnings.some((w) => w.includes("Outcomes tracked")));
+});
+
+test("the same outcome under two programs is one Outcome", () => {
+  const two = withOutcomes.replace(
+    "## Financials",
+    "### Mobile Pantry\n\n- **Description**: A truck route.\n- **Outcomes tracked**: fewer skipped meals; rides, saved\n\n## Financials",
+  );
+  const { capsule } = convert(two);
+  const programs = byType(capsule, "cids:Program");
+  const outcomes = byType(capsule, "cids:Outcome");
+  assert.equal(programs.length, 2);
+  // With a semicolon in the list, a comma stays inside the item.
+  assert.deepEqual(outcomes.map((o) => o.hasName).slice(3), ["rides, saved"]);
+  assert.equal(outcomes.length, 4);
+  assert.equal(programs[1].hasOutcome[0], programs[0].hasOutcome[0]);
+});
+
+test("program text the converter cannot read is reported, not dropped silently", () => {
+  const loose = fixture.replace(
+    "### Pantry Network\n",
+    "We run one program today.\n\n### Pantry Network\n\nOpened in 2019 in a church hall.\n",
+  );
+  const { capsule, report } = convert(loose);
+  assert.equal(byType(capsule, "cids:Program").length, 1);
+  const line = report.notCarried.find((n) => n.startsWith("Programs: text that is not"));
+  assert.match(line, /We run one program today\. Opened in 2019 in a church hall\./);
+  // A section with no entries at all is reported the same way.
+  const prose = fixture.replace(/## Programs[\s\S]*?(?=## Financials)/, "## Programs\n\nA pantry and a truck.\n\n");
+  const none = convert(prose);
+  assert.equal(byType(none.capsule, "cids:Program").length, 0);
+  assert.ok(none.report.notCarried.some((n) => n.includes("A pantry and a truck.")));
+  // The fixture itself has nothing loose.
+  assert.ok(!convert(fixture).report.notCarried.some((n) => n.startsWith("Programs: text that is not")));
+});
+
+test("no part of the report gives a CIDS tier as the reason", () => {
+  const { report } = convert(withOutcomes);
+  const all = [...report.mapped, ...report.notCarried, ...report.warnings].join("\n");
+  assert.ok(!/tier/i.test(all.replace(/size_tier/g, "")), all);
 });
 
 test("calendar-year option", () => {
@@ -104,6 +186,15 @@ test("the fixture capsule passes CIDS Basic Tier validation", async () => {
   assert.ok(result.triples > 20, "the capsule should produce RDF statements");
   assert.deepEqual(result.issues.filter((i) => i.severity === "Violation"), []);
   assert.equal(result.conforms, true);
+});
+
+test("programs and outcomes reach the RDF the validator checks", async () => {
+  const before = await validateBasicTier(convert(fixture).capsule);
+  const after = await validateBasicTier(convert(withOutcomes).capsule);
+  // Three Outcomes, each with a type, a name and an organization, plus three links
+  // from the Program and three from the Organization: 15 more statements.
+  assert.equal(after.triples - before.triples, 15);
+  assert.equal(after.conforms, true);
 });
 
 test("validation really catches a broken capsule", async () => {

@@ -6,8 +6,8 @@ npm install backpack-capsule
 
 Convert between [Digital Backpack](https://github.com/Digital-Public-Goods-Network/digital-backpack)
 `organization.md` files and [CIDS](https://github.com/commonapproach/CIDS)
-impact data capsules (Common Impact Data Standard, Basic Tier, JSON-LD), in
-either direction.
+impact data capsules (Common Impact Data Standard, JSON-LD), in either
+direction.
 
 > **Status: early MVP.** Both directions, the command line tool and offline
 > validation work. Expect changes before 1.0.
@@ -24,28 +24,9 @@ capsule, a capsule becomes a draft backpack.
 npx backpack-capsule https://raw.githubusercontent.com/Digital-Public-Goods-Network/digital-backpack/main/examples/300108263-globalgiving.md --validate
 ```
 
-It writes `300108263-globalgiving.capsule.jsonld` and prints a report:
-
-```
-Backpack → capsule
-
-Capsule for GlobalGiving Foundation Inc
-
-Converted
-  ✔ name → Organization.hasLegalName
-  ✔ Mission → Organization.hasPurpose
-  ✔ website → Organization.hasWebAddress
-  ✔ ein → OrganizationID.hasIdentifier
-  ✔ 2 metric(s) → 2 Indicator(s) + 2 IndicatorReport(s)
-  ✔ reporting period 2024 = 2024-01-01 to 2024-12-31
-  ✔ Financials FY2024 → Common Form FinancialInformation (revenue 91100000, expenses 116000000)
-
-Not carried over
-  – hq (a Basic Tier Address needs a street address and postal code; the backpack has city/state only)
-  …
-
-✔ Passes CIDS Basic Tier validation (45 statements checked; 0 warning(s), 2 suggestion(s))
-```
+It writes `300108263-globalgiving.capsule.jsonld` and prints a report: what
+was converted, what was not carried over, and whether the capsule passes
+validation.
 
 Part of the capsule it writes:
 
@@ -116,8 +97,8 @@ metrics:
 ```
 ````
 
-The report lists what could not be carried over, such as outcomes, themes and
-identifiers that are not a US EIN. If a capsule holds several organizations,
+The report lists what could not be carried over, such as themes, outcomes
+that no program links to, and identifiers that are not a US EIN. If a capsule holds several organizations,
 choose one with `--org "<name or @id>"`.
 
 ### Options
@@ -183,6 +164,8 @@ console.error(formatValidation(result));
 | `website` | `Organization.hasWebAddress`, and the base of every `@id` | CIDS |
 | Mission | `Organization.hasPurpose` | CIDS |
 | `ein` | `Organization.hasID` → `OrganizationID.hasIdentifier` | CIDS |
+| each `### name` under Programs | one `Program` (name, description), linked from the `Organization` | CIDS |
+| "Outcomes tracked" in a program | one `Outcome` per item, linked from its `Program` and the `Organization` | CIDS |
 | each `metrics[]` entry | one `Indicator` per metric, one `IndicatorReport` per year | CIDS |
 | Financials: revenue, expenses | `FinancialInformation` → `FinancialIndicators` | Common Form (`cfo`) |
 
@@ -198,11 +181,16 @@ console.error(formatValidation(result));
 | each `IndicatorReport` | one `metrics[]` entry: name, value, unit, year, note |
 | Common Form `FinancialInformation` | Financials: fiscal year, revenue, expenses |
 | primary contact (`Person`) | Contact |
-| `Outcome` | comments only; the backpack has no outcome field |
+| `Program` | one `### name` entry under Programs, with its description |
+| `Outcome` linked from a `Program` | "Outcomes tracked" in that program |
+| `Outcome` with no `Program` | comments only; a backpack lists outcomes under a program |
 
 A backpack converted to a capsule and back keeps every field in the first
-table. A capsule from another tool loses more on the way: its outcomes survive
-only as comments, and text values and part-year periods are simplified.
+table. A capsule from another tool loses more on the way: an outcome that no
+program links to survives only as a comment, which indicators measure an
+outcome is kept only as a comment, and text values and part-year periods are
+simplified. A number comes out as a plain number, so `92.00` in a capsule
+becomes `92` in the backpack.
 
 ## Tests
 

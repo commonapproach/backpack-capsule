@@ -20,6 +20,99 @@ test("backpack → capsule → backpack keeps every field the capsule can hold",
   assert.equal(back.financials.fiscalYear, original.financials.fiscalYear);
   assert.equal(parseAmount(back.financials.revenue).value, parseAmount(original.financials.revenue).value);
   assert.equal(parseAmount(back.financials.expenses).value, parseAmount(original.financials.expenses).value);
+  // Programs keep their name and description. Type and population served are not converted yet.
+  assert.deepEqual(
+    back.programs.map((p) => [p.name, p.description, p.outcomesTracked]),
+    original.programs.map((p) => [p.name, p.description, p.outcomesTracked]),
+  );
+  assert.equal(back.programs.length, 1);
+});
+
+// Programs written the way the public example backpacks write them: wrapped
+// bullets, a comment inside a bullet, and a program with no outcomes listed.
+const programsBackpack = backpack.replace(
+  /## Programs[\s\S]*?(?=## Financials)/,
+  `## Programs
+
+### Pantry Network
+
+- **Type**: Direct services
+- **Description**: Two walk-in pantry sites open five days a week, stocked
+  from regional food rescue and a weekly produce delivery.
+- **Scale**: ~3,200 households
+- **Population served**: Households in Montgomery County
+- **Outcomes tracked**: fewer skipped meals, lower household food costs,
+  steadier pantry visits
+
+### Mobile Pantry
+
+<!-- Note: started in 2024; little data yet. -->
+
+- **Type**: Direct services
+- **Description**: <!-- Org should confirm --> A truck route to four
+  apartment complexes.
+- **Population served**: Seniors without transport
+- **Outcomes tracked**: <!-- Org to complete -->
+
+### Benefits Help Desk
+
+- **Description**: Help with benefit applications.
+- **Outcomes tracked**: fewer skipped meals; benefits claimed, by household
+
+`,
+);
+
+test("programs and their outcomes survive backpack → capsule → backpack", () => {
+  const original = parseBackpack(programsBackpack);
+  assert.deepEqual(
+    original.programs.map((p) => [p.name, p.outcomesTracked]),
+    [
+      ["Pantry Network", ["fewer skipped meals", "lower household food costs", "steadier pantry visits"]],
+      ["Mobile Pantry", []],
+      ["Benefits Help Desk", ["fewer skipped meals", "benefits claimed, by household"]],
+    ],
+  );
+  assert.equal(original.programs[1].description, "A truck route to four apartment complexes.");
+
+  const first = convert(programsBackpack);
+  const { markdown, report } = toBackpack(first.capsule);
+  const back = parseBackpack(markdown);
+  const shape = (bp) => bp.programs.map((p) => [p.name, p.description, p.outcomesTracked]);
+  assert.deepEqual(shape(back), shape(original));
+  // And once more round the loop, the capsule is identical.
+  assert.deepEqual(convert(markdown).capsule, first.capsule);
+
+  assert.equal(report.counts.programs, 3);
+  assert.equal(report.counts.outcomes, 4);
+  assert.ok(report.mapped.some((m) => m.includes('3 Program(s) → Programs, with 4 Outcome(s) under "Outcomes tracked"')));
+  // Programs are no longer listed as something the capsule cannot give.
+  assert.ok(!report.notCarried.some((n) => /left for the org to complete:.*Programs/.test(n)));
+  // An outcome that sits under a program is not also reported as lost.
+  assert.ok(!report.notCarried.some((n) => n.includes("no Program in the capsule links to")));
+});
+
+test("a capsule's programs and outcomes become the Programs section", () => {
+  const withPrograms = [
+    ...capsule,
+    {
+      "@type": "cids:Program",
+      "@id": "https://northsidekitchen.example/Program/lunch",
+      hasName: "Community Lunch",
+      hasDescription: "A hot lunch, five days a week. Served <!-- not a comment --> at the hall.",
+      hasOutcome: ["https://northsidekitchen.example/Outcome/foodsecurity"],
+      hasService: ["https://northsidekitchen.example/Service/lunch"],
+    },
+  ];
+  withPrograms[0] = { ...withPrograms[0], hasProgram: ["https://northsidekitchen.example/Program/lunch"] };
+  const { markdown, report } = toBackpack(withPrograms);
+  const bp = parseBackpack(markdown);
+  assert.deepEqual(bp.programs.map((p) => [p.name, p.outcomesTracked]), [["Community Lunch", ["Improve food security"]]]);
+  assert.match(bp.programs[0].description, /^A hot lunch, five days a week\. Served &lt;!-- not a comment --&gt; at the hall\.$/);
+  // The other outcome has no program, so it is still only a comment, and the report says so.
+  assert.ok(report.notCarried.some((n) => n.startsWith("1 Outcome(s) that no Program in the capsule links to")));
+  assert.ok(bp.draftingNotes.get("theory of change")[0].includes("Build kitchen skills"));
+  // Program content a backpack has no field for is named.
+  assert.ok(report.notCarried.includes("Program details with no backpack field: hasService"));
 });
 
 test("capsule → backpack → capsule gives the same capsule", () => {
@@ -72,7 +165,7 @@ test("placeholders, notes and unsafe text", () => {
   for (const section of ["programs", "governance", "data posture", "what we're looking for"]) {
     assert.equal(bp.sections.get(section), "", section);
   }
-  // Outcomes survive as comments only.
+  // With no Program in the capsule, outcomes survive as comments only.
   assert.ok(markdown.includes("# Outcome: Improve food security"));
   assert.ok(bp.draftingNotes.get("theory of change")[0].includes("Build kitchen skills"));
   assert.match(bp.sections.get("contact"), /primary contact \(Sample Contact\): <hello@northsidekitchen\.example>/);

@@ -1,5 +1,6 @@
 node_modules/
 dist/
 *.capsule.jsonld
+*.capsule.json
 .DS_Store
 *.backpack.md

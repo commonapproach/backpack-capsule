@@ -17,6 +17,16 @@ export interface BackpackFinancials {
   netAssets?: string;
 }
 
+/** One `### name` entry of the Programs section. */
+export interface BackpackProgram {
+  name: string;
+  description?: string;
+  /** The items listed under "Outcomes tracked", one per outcome. */
+  outcomesTracked: string[];
+  /** Every other bullet that has text, as written: label → text (Type, Scale, Population served, …). */
+  other: Array<[label: string, text: string]>;
+}
+
 export interface Backpack {
   frontmatter: Record<string, unknown>;
   /** Section heading (lower-cased) → prose with HTML comments removed. */
@@ -27,6 +37,9 @@ export interface Backpack {
   /** Metrics the draft lists as "would ideally add" (commented out, no data). */
   suggestedMetrics: string[];
   financials: BackpackFinancials;
+  programs: BackpackProgram[];
+  /** Lines in the Programs section that are neither a `### name` nor a `**Label**: value` bullet. */
+  programsOtherText: string[];
 }
 
 const FRONTMATTER = /^﻿?---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
@@ -61,6 +74,7 @@ export function parseBackpack(markdown: string): Backpack {
   }
 
   const { metrics, suggested } = parseMetrics(sections.get("metrics") ?? "");
+  const { programs, otherText } = parsePrograms(sections.get("programs") ?? "");
 
   return {
     frontmatter,
@@ -69,7 +83,64 @@ export function parseBackpack(markdown: string): Backpack {
     metrics,
     suggestedMetrics: suggested,
     financials: parseFinancials(sections.get("financials") ?? ""),
+    programs,
+    programsOtherText: otherText,
   };
+}
+
+// Spaces and tabs only around the colon: "\s" would run on into the next bullet when a value is empty.
+const BULLET = /^[-*][ \t]+\*\*(.+?)\*\*[ \t]*:[ \t]*(.*)$/gm;
+
+/** Reads `- **Label**: value` bullets into label (lower-cased) → value, keeping the label as written too. */
+function readBullets(text: string): Array<{ key: string; label: string; value: string }> {
+  // Join wrapped bullet lines first so a value split over two lines stays whole.
+  const joined = text.replace(/\r?\n[ \t]+(?=\S)/g, " ");
+  const bullets: Array<{ key: string; label: string; value: string }> = [];
+  for (const m of joined.matchAll(BULLET)) {
+    bullets.push({ key: m[1].trim().toLowerCase(), label: m[1].trim(), value: m[2].replace(/\s+/g, " ").trim() });
+  }
+  return bullets;
+}
+
+/** Reads the `### name` entries of the Programs section, and keeps any text that is not part of one. */
+function parsePrograms(section: string): { programs: BackpackProgram[]; otherText: string[] } {
+  const programs: BackpackProgram[] = [];
+  const parts = section.split(/^###[ \t]+(.+?)[ \t]*$/m);
+  const otherText: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const loose = parts[i]
+      .replace(/\r?\n[ \t]+(?=\S)/g, " ")
+      .replace(BULLET, i === 0 ? "$&" : "")
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    otherText.push(...loose);
+  }
+  for (let i = 1; i < parts.length; i += 2) {
+    const name = parts[i].replace(/\s+/g, " ").trim();
+    if (!name) continue;
+    const program: BackpackProgram = { name, outcomesTracked: [], other: [] };
+    for (const { key, label, value } of readBullets(parts[i + 1] ?? "")) {
+      if (!value) continue;
+      if (key === "description") program.description = value;
+      else if (key === "outcomes tracked") program.outcomesTracked = splitList(value);
+      else program.other.push([label, value]);
+    }
+    programs.push(program);
+  }
+  return { programs, otherText };
+}
+
+/**
+ * "a, b, and c" → ["a", "b", "c"]. When the text has a semicolon, only
+ * semicolons separate items, so an item can hold a comma.
+ */
+export function splitList(text: string): string[] {
+  const items = text
+    .split(text.includes(";") ? /;/ : /,/)
+    .map((item) => item.replace(/^\s*(and|&)\s+/i, "").replace(/[.\s]+$/, "").trim())
+    .filter(Boolean);
+  return [...new Set(items)];
 }
 
 function parseMetrics(section: string): { metrics: BackpackMetric[]; suggested: string[] } {
@@ -102,11 +173,7 @@ function parseMetrics(section: string): { metrics: BackpackMetric[]; suggested: 
 /** Reads `- **Label**: value` bullets from the Financials section. */
 function parseFinancials(section: string): BackpackFinancials {
   const fields = new Map<string, string>();
-  // Join wrapped bullet lines first so a value split over two lines stays whole.
-  const joined = section.replace(/\r?\n[ \t]+(?=\S)/g, " ");
-  for (const m of joined.matchAll(/^[-*]\s+\*\*(.+?)\*\*\s*:\s*(.*)$/gm)) {
-    fields.set(m[1].trim().toLowerCase(), m[2].trim());
-  }
+  for (const { key, value } of readBullets(section)) fields.set(key, value);
   const fy = Number.parseInt(fields.get("fiscal year") ?? "", 10);
   return {
     fiscalYear: Number.isFinite(fy) ? fy : undefined,

@@ -1,6 +1,6 @@
 {
   "name": "backpack-capsule",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Convert between Digital Backpack organization.md files and CIDS (Common Impact Data Standard) impact data capsules.",
   "license": "MIT",
   "author": "Common Approach to Impact Measurement",
